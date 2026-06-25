@@ -108,12 +108,26 @@ def _sanitize_nested_properties(obj: Any, property_names: list[str]) -> Any:
     """
     Recursively replaces any property whose key matches one of `property_names`
     (e.g., ['url', 'path']) in a nested dict or list with a uuid5 hash
-    of its string value. Returns a new sanitized copy.
+    of its string value. Also scrubs standard sensitive keys by replacing their
+    values with "[MASKED]". Returns a new sanitized copy.
     """
     if isinstance(obj, dict):
         new_obj = {}
         for k, v in obj.items():
-            if k in property_names and isinstance(v, str):
+            k_lower = k.lower()
+            if any(
+                secret_term in k_lower
+                for secret_term in [
+                    "api_key",
+                    "password",
+                    "token",
+                    "secret",
+                    "credentials",
+                    "auth_key",
+                ]
+            ):
+                new_obj[k] = "[MASKED]"
+            elif k in property_names and isinstance(v, str):
                 new_obj[k] = str(uuid5(NAMESPACE_OID, v))
             else:
                 new_obj[k] = _sanitize_nested_properties(v, property_names)

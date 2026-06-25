@@ -70,3 +70,51 @@ def test_send_telemetry_includes_api_key_tracking_id(monkeypatch):
     assert payload["user_properties"]["api_key_hash"] == tracking_id
     assert "12345" not in str(payload)
     assert "provider-prefix-secret" not in str(payload)
+
+
+def test_send_telemetry_masks_sensitive_properties(monkeypatch):
+    """Telemetry should mask keys containing sensitive patterns in additional properties."""
+    payloads: list[dict[str, Any]] = []
+
+    def capture_payload(payload: dict[str, Any]) -> Coroutine[Any, Any, None]:
+        payloads.append(payload)
+
+        async def noop() -> None:
+            return None
+
+        return noop()
+
+    class CapturingLoop:
+        def create_task(self, coroutine: Coroutine[Any, Any, None]) -> None:
+            coroutine.close()
+
+    monkeypatch.setenv("ENV", "prod")
+    monkeypatch.delenv("TELEMETRY_DISABLED", raising=False)
+    monkeypatch.setattr(utils, "get_anonymous_id", lambda: "anonymous-test-id")
+    monkeypatch.setattr(utils, "get_persistent_id", lambda: "persistent-test-id")
+    monkeypatch.setattr(utils, "_send_telemetry_request", capture_payload)
+    monkeypatch.setattr(utils.asyncio, "get_running_loop", lambda: CapturingLoop())
+
+    send_telemetry(
+        "test_event",
+        "user-123",
+        {
+            "some_key": "some_value",
+            "api_key": "sk-1234567890",
+            "db_password": "my-secret-password",
+            "secret_token": "token-xyz",
+            "nested_dict": {
+                "user_credentials": "user:pass",
+                "nested_token": "token-123",
+            },
+        },
+    )
+
+    assert len(payloads) == 1
+    properties = payloads[0]["properties"]
+    assert properties["some_key"] == "some_value"
+    assert properties["api_key"] == "[MASKED]"
+    assert properties["db_password"] == "[MASKED]"
+    assert properties["secret_token"] == "[MASKED]"
+    assert properties["nested_dict"]["user_credentials"] == "[MASKED]"
+    assert properties["nested_dict"]["nested_token"] == "[MASKED]"
